@@ -1,7 +1,4 @@
-ARG ALPINE_VER
-ARG GLIBC_VER
-
-FROM kohirens/alpine-glibc:dev-${ALPINE_VER}-${GLIBC_VER}
+FROM gnu-glibc:dev
 
 ENV SHELL=/bin/sh
 
@@ -25,4 +22,7 @@ RUN wget -O "awscliv2.zip" "https://awscli.amazonaws.com/awscli-exe-linux-x86_64
  && unzip -q awscliv2.zip
 
 RUN ./aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
-RUN aws --version
+
+RUN echo "/usr/local/aws-cli/v2/dist" >> /etc/ld.so.conf \
+ && /sbin/ldconfig \
+ && aws --version

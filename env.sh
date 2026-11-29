@@ -1,0 +1,13 @@
+ALPINE_VER=3.24.4
+GLIBC_VER=2.39
+GCC_VER=14.1.0
+AWS_VER=v2
+NODE_VER=v20.2.0
+NODE_DISTRO=linux-x64
+NODE_HOME=/usr/local/lib/nodejs
+BUILD_DIR=/tmp/build/glibc-14.1.0
+INSTALL_DIR=/tmp/install-glibc-14.1.0
+LOGS_DIR=/tmp/logs
+GLIBC_TAR=/tmp/install-glibc-14.1.0-linux-x86_64.tar.gz
+LOCAL_IMG=gnu-glibc:dev
+DH_IMG=kohirens/gnu-glibc:${GLIBC_VER}-alpine${ALPINE_VER}

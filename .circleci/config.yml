@@ -1,12 +1,10 @@
 version: 2.1
 
-# anchors:
+orbs:
+  avr: kohirens/version-release@6.0.3
+
 default-env-vars: &default-env-vars
   DOCKER_BUILDKIT: 1
-  AWS_VER: "v2"
-  NODE_VER: "v20.2.0"
-  NODE_DISTRO: "linux-x64"
-  NODE_HOME: "/usr/local/lib/nodejs"
 
 filter-semantic-tag: &filter-semantic-tag
   tags:
@@ -14,34 +12,36 @@ filter-semantic-tag: &filter-semantic-tag
   branches:
     ignore: /.*/
 
-orbs:
-  vr: kohirens/version-release@4.0.3
+remote_worker: &remote_worker
+  setup_remote_docker:
+    version: edge
+    docker_layer_caching: true
 
 parameters:
-  alpine_version_file:
-    default: alpine-latest-version.txt
-    type: string
-  glibc_version_file:
-    default: glibc-latest-version.txt
-    type: string
-  docker_repo:
-    default: kohirens/alpine-glibc
-    type: string
-  secrets:
+  ctx_auto_release:
     default: kohirens-automation
-    description: Secrets context
+    description: Release automation context
     type: string
-  secrets_docker:
+  ctx_docker_hub:
     default: kohirens-automation-dockerhub
-    description: Secrets context
+    description: Docker Hub context
+    type: string
+  semver_file:
+    default: semver.txt
+    type: string
+  semver_tag_file:
+    default: "semver-tag-file.txt"
+    description: Docker Hub semver tag file
     type: string
   ssh_finger:
-    description: SSH fingerprint.
+    default: "SHA256:56Sk8KEvh0ZH6wFG4y2bY2M4+Shzk4HuRZOusxQFc70"
     type: string
-    default: "f0:13:c2:86:18:f4:18:93:d5:d7:31:cc:02:39:32:9e"
   triggered_flow:
     default: "workflow-selector"
-    description: Workflow to be executed.
+    description: Workflow to be executed
+    type: string
+  variables_file:
+    default: variables.sh
     type: string
 
 executors:
@@ -52,169 +52,260 @@ executors:
           username: ${DH_USER}
           password: ${DH_PASS}
     resource_class: small
+    environment:
+      <<: *default-env-vars
   go-get-latest:
     docker: # see https://github.com/kohirens/go-get-latest
-      - image: kohirens/go-get-latest:0.6.0
+      - image: kohirens/go-get-latest:0.7.4
         auth:
           username: ${DH_USER}
           password: ${DH_PASS}
     resource_class: small
 
-commands:
-  dynamic-evars:
-    steps:
-      - run:
-          name: "Setup dynamic environment variables"
-          command: |
-            ALPINE_VER="$(cat << pipeline.parameters.alpine_version_file >>)"
-            GLIBC_VER="$(cat << pipeline.parameters.glibc_version_file >>)"
-            echo "export ALPINE_VER=${ALPINE_VER}" >> $BASH_ENV
-            echo "export GLIBC_VER=${GLIBC_VER}" >> $BASH_ENV
-            echo "export DH_IMG=<<pipeline.parameters.docker_repo>>:${ALPINE_VER}-${GLIBC_VER}" >> $BASH_ENV
-            echo "export DH_DEV_IMG=<<pipeline.parameters.docker_repo>>:dev-${ALPINE_VER}-${GLIBC_VER}" >> $BASH_ENV
-
 jobs:
-    build-n-test:
-      executor: base
-      environment:
-        <<: *default-env-vars
-      steps:
-        - attach_workspace: { at: "." }
-        - setup_remote_docker:
-            docker_layer_caching: true
-        - dynamic-evars
-        - run:
-            name: "Build base image and test"
-            command: |
-              echo "building ${DH_DEV_IMG}"
-              docker build --rm --no-cache \
-                -t "${DH_DEV_IMG}" \
-                --build-arg ALPINE_VER --build-arg GLIBC_VER --target "release" \
-                .
-        - run:
-            name: "Build Alpine glibc against AWS CLI"
-            command: |
-              DH_IMG="${DH_DEV_IMG}-aws-cli"
-              echo "building ${DH_IMG}"
-              docker build --rm -t "${DH_IMG}" \
-                --build-arg ALPINE_VER --build-arg GLIBC_VER \
-                tests/aws-cli
-              docker rmi "${DH_IMG}"
-        - run:
-            name: "Build Alpine glibc against NodeJS"
-            command: |
-              DH_IMG="${DH_DEV_IMG}-nodejs"
-              echo "building ${DH_IMG}"
-              docker build --rm -t "${DH_IMG}" \
-                --build-arg ALPINE_VER --build-arg GLIBC_VER \
-                --build-arg NODE_VER --build-arg NODE_DISTRO \
-                --build-arg NODE_HOME \
-                tests/nodejs
-              docker rmi "${DH_IMG}"
-        - run:
-            name: "Cleanup container images"
-            command: |
-              docker ps -a
-              docker images
-              docker rmi "${DH_DEV_IMG}"
-
     fetch-code:
       executor: go-get-latest
       steps:
         - checkout
         - run:
-            name: "Get Alpine & Go latest versions"
+            name: "Get Alpine & GNU C Library latest versions"
             command: |
-              go-get-latest --no-patch alpine > << pipeline.parameters.alpine_version_file >>
-              go-get-latest --no-patch glibc > << pipeline.parameters.glibc_version_file >>
-              cat << pipeline.parameters.alpine_version_file >>
-              cat << pipeline.parameters.glibc_version_file >>
+              #ALPINE_VER=$(go-get-latest --no-patch alpine2)
+              #GLIBC_VER=$(go-get-latest --no-patch glibc)
+              #GLIBC_VER_FULL=$(go-get-latest glibc)
+              source ./env.sh
+              echo "export ALPINE_VER='${ALPINE_VER}'" > << pipeline.parameters.variables_file >>
+              echo "export GLIBC_VER='${GLIBC_VER}'" >> << pipeline.parameters.variables_file >>
+              echo "${GLIBC_VER}-alpine${ALPINE_VER}" >> << pipeline.parameters.semver_tag_file >>
+              echo "export GLIBC_VER_FULL='${GLIBC_VER_FULL}'" >> << pipeline.parameters.variables_file >>
+              cat <<pipeline.parameters.variables_file>>
+              go-get-latest glibc > <<pipeline.parameters.semver_file>>
         - persist_to_workspace:
             root: .
             paths: [ ./* ]
 
-    publish-image:
+    build-n-test:
+      parameters:
+        artifacts:
+          default: ""
+          type: string
       executor: base
-      environment:
-        <<: *default-env-vars
       steps:
         - attach_workspace: { at: "." }
-        - setup_remote_docker
-        - dynamic-evars
+        - *remote_worker
+        - run:
+            name: "Build image"
+            command: |
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              echo "${DH_PASS}" | docker login -u "${DH_USER}" --password-stdin
+              echo "Building ${LOCAL_IMG}"
+              docker build --rm -t "${LOCAL_IMG}" \
+                  --build-arg ALPINE_VER --build-arg GLIBC_VER \
+                  --target "package" .
+              echo ""
+              echo "Extract build artifacts from container"
+              docker run -d --rm --name glibc-archive "${LOCAL_IMG}"
+              mkdir -p /tmp/artifacts
+              #docker cp glibc-archive:"${LOGS_DIR}"/*.log /tmp/artifacts
+              if [ -n "<<parameters.artifacts>>" ]; then
+                  docker cp glibc-archive:"${GLIBC_TAR}" /tmp/artifacts
+              fi
+              docker stop glibc-archive
+              echo ""
+              echo "Build release ${LOCAL_IMG}"
+              docker build --rm -t "${LOCAL_IMG}" \
+                  --build-arg ALPINE_VER --build-arg GLIBC_VER \
+                  --target "install" .
+              docker images
+        - run:
+            name: "Build Alpine glibc against NodeJS"
+            command: |
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              TEST_IMG="nodejs-test"
+              echo "building ${TEST_IMG} image"
+              docker build --rm -t "${TEST_IMG}" \
+                --build-arg ALPINE_VER --build-arg GLIBC_VER \
+                --build-arg NODE_VER --build-arg NODE_DISTRO \
+                --build-arg NODE_HOME \
+                tests/nodejs
+              docker rmi "${TEST_IMG}"
+        - run:
+            name: "Test AWS CLI Alpine GLibC"
+            command: |
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              TEST_IMG="aws-cli-test"
+              echo "building ${TEST_IMG}"
+              docker build --rm -t "${TEST_IMG}" \
+                --build-arg ALPINE_VER --build-arg GLIBC_VER \
+                tests/aws-cli
+              docker rmi "${TEST_IMG}"
+        - store_artifacts:
+            path: /tmp/artifacts
+        - persist_to_workspace:
+            root: .
+            paths: [ ./* ]
+
+    clean-up:
+      executor: base
+      steps:
+        - attach_workspace: { at: "." }
+        - *remote_worker
+        - run:
+            name: "Cleanup images"
+            command: |
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              docker images
+              echo "removing ${DH_IMG}"
+              docker rmi "${DH_IMG}" || echo "removing ${DH_IMG} failed"
+              docker rmi "${LOCAL_IMG}"
+              docker rmi $(docker images -f dangling=true -aq)
+
+    docker-push:
+      executor: base
+      steps:
+        - attach_workspace: { at: "." }
+        - *remote_worker
         - run:
             name: Push Docker image
             command: |
-              export DH_IMAGE="<<pipeline.parameters.docker_repo>>:${ALPINE_VER}-${GLIBC_VER}"
-              echo "${DH_PASS}" | docker login -u "${DH_USER}" --password-stdin
-              echo ""
-              echo ""
-              echo "Building ${DH_IMAGE}"
-              docker build --rm --no-cache \
-                  -t "<<pipeline.parameters.docker_repo>>:${ALPINE_VER}-${GLIBC_VER}" \
-                  --build-arg ALPINE_VER --build-arg GLIBC_VER \
-                  --target "release" .
-              echo ""
-              echo ""
-              echo "Pushing ${DH_IMAGE}"
-              docker push "${DH_IMAGE}"
-              echo ""
-              echo ""
-              echo "Cleanup ${DH_IMAGE}"
-              docker rmi "${DH_IMAGE}"
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              source .circleci/gh-tools.sh
+              download_gh
+              if [ "$(has_release)" = "yes" ]; then
+                  echo "there is already a release for ${GLIBC_VER_FULL}, so there is nothing to do"
+              else
+                  echo "${DH_PASS}" | docker login -u "${DH_USER}" --password-stdin
+                  echo ""
+                  docker tag ${LOCAL_IMG} ${DH_IMG}
+                  echo "Pushing ${DH_IMG}"
+                  docker push "${DH_IMG}"
+              fi
+
+    publish-arts:
+      executor: base
+      steps:
+        - add_ssh_keys:
+            fingerprints:
+              - << pipeline.parameters.ssh_finger >>
+        - attach_workspace: { at: "." }
+        - run:
+            name: Publish artifacts
+            command: |
+              source <<pipeline.parameters.variables_file>>
+              source ./env.sh
+              source .circleci/gh-tools.sh
+              download_gh
+              if [ "$(has_release)" = "yes" ]; then
+                  echo "there is already a release for ${GLIBC_VER_FULL}, so there is nothing to do"
+              else
+                  echo "uploading artifacts to release ${GLIBC_VER_FULL}"
+                  gh_2.48.0_linux_amd64/bin/gh release upload "${GLIBC_VER_FULL}" glibc-"${GLIBC_VER}"-linux-x86_64.tar.gz
+              fi
 
 workflows:
   quality-control: # Run on all branches and PRs except main|auto-*
     jobs:
       - fetch-code:
           context:
-            - << pipeline.parameters.secrets >>
-            - << pipeline.parameters.secrets_docker >>
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
           filters: { branches: { ignore: /main|auto-update-changelog/ } }
       - build-n-test:
-          context: << pipeline.parameters.secrets >>
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
           requires: [ fetch-code ]
-  # Run on the trunk branch only and acts a controller as code is merged
-  # to help decide which workflow executes.
+      - clean-up:
+          context: << pipeline.parameters.ctx_auto_release >>
+          requires: [ build-n-test ]
+
   workflow-selector:
     when:
       and:
         - equal: ["workflow-selector", << pipeline.parameters.triggered_flow >>]
         - equal: [ main, << pipeline.git.branch >> ]
     jobs:
-      - vr/workflow-selector:
-          context: << pipeline.parameters.secrets >>
-          ssh_finger: << pipeline.parameters.ssh_finger >>
+      - fetch-code:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+      - avr/workflow-selector:
+          context: << pipeline.parameters.ctx_auto_release >>
+          tag_file: <<pipeline.parameters.semver_tag_file>>
+          requires: [ fetch-code ]
+          do_attach_workspace: true
+          do_checkout: false
 
   publish-changelog:
     when:
       and:
         - equal: ["publish-changelog", << pipeline.parameters.triggered_flow >>]
     jobs:
-      - vr/publish-changelog:
-          context: << pipeline.parameters.secrets >>
-          ssh_finger: << pipeline.parameters.ssh_finger >>
+      - fetch-code:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+      - avr/publish-changelog:
+          context: << pipeline.parameters.ctx_auto_release >>
+          tag_file: <<pipeline.parameters.semver_tag_file>>
+          requires: [ fetch-code ]
+          do_attach_workspace: true
+          do_checkout: false
 
   publish-release-tag:
     when:
       and:
         - equal: ["publish-release-tag", << pipeline.parameters.triggered_flow >>]
     jobs:
-      - vr/tag-and-release:
-          context: << pipeline.parameters.secrets >>
+      - fetch-code:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+      - avr/tag-and-release:
+          context: << pipeline.parameters.ctx_auto_release >>
+          tag_file: <<pipeline.parameters.semver_tag_file>>
+          requires: [ fetch-code ]
+          do_attach_workspace: true
+          do_checkout: false
 
   on-tag-release:
     jobs:
       - fetch-code:
           context:
-            - << pipeline.parameters.secrets >>
-            - << pipeline.parameters.secrets_docker >>
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
           filters:
             <<: *filter-semantic-tag
-      - publish-image:
-          context: << pipeline.parameters.secrets_docker >>
+      - build-n-test:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
           filters:
             <<: *filter-semantic-tag
-          requires: [ fetch-code  ]
+          artifacts: "1"
+          requires: [ fetch-code ]
+      - docker-push:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+          filters:
+            <<: *filter-semantic-tag
+          requires: [ build-n-test ]
+      - publish-arts:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+          filters:
+            <<: *filter-semantic-tag
+          requires: [ build-n-test ]
+      - clean-up:
+          context: << pipeline.parameters.ctx_auto_release >>
+          requires: [ docker-push, publish-arts ]
 
   scheduled-weekly-check:
     when:
@@ -224,11 +315,29 @@ workflows:
     jobs:
       - fetch-code:
           context:
-            - << pipeline.parameters.secrets >>
-            - << pipeline.parameters.secrets_docker >>
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
       - build-n-test:
-          context: << pipeline.parameters.secrets >>
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
           requires: [ fetch-code ]
-      - publish-image:
-          context: << pipeline.parameters.secrets_docker >>
+          artifacts: "1"
+      - docker-push:
+          name: push-image
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+          filters:
+            <<: *filter-semantic-tag
           requires: [ build-n-test ]
+      - publish-arts:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+          filters:
+            <<: *filter-semantic-tag
+          requires: [ build-n-test ]
+      - clean-up:
+          context: << pipeline.parameters.ctx_auto_release >>
+          requires: [ push-image, publish-arts ]
