@@ -13,15 +13,16 @@ shutd () {
     last_signal="15"
 }
 
-trap 'shutd' TERM
+trap 'shutd' TERM SIGTERM
 
-echo "Starting up..."
+echo "Started"
 
 # Run non-blocking commands here
 
 # This keeps the container running until it receives a signal to be stopped.
-# Also very low CPU usage (about 0.05%).
+# Also very low CPU usage.
 last_signal=""
+
 while [ "${last_signal}" != "15" ]; do
     sleep 1
 done

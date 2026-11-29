@@ -1,23 +1,20 @@
-ARG ALPINE_VER
-ARG GLIBC_VER
+FROM gnu-glibc:dev
 
-FROM kohirens/alpine-glibc:dev-${ALPINE_VER}-${GLIBC_VER}
-
-ARG NODE_VER
-ARG NODE_DISTRO
-ARG NODE_HOME
+ARG NODE_VER=v20.2.0
+ARG NODE_DISTRO=linux-x64
+ARG NODE_HOME=/usr/local/lib/nodejs
 
 ENV SHELL=/bin/sh
-# Node requires some version information to be present. It may be somewhere
-# in the library chain it is missing. so you will see:
-# $ node: /usr/lib/libstdc++.so.6: no version information available (required by node)
+
+# Node requires version information to be present in libstdc++.so.6. Will need
+# to build gcc and then that lib in order to get it. A project for another day.
 
 WORKDIR /tmp
 
 RUN wget https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-${NODE_DISTRO}.tar.xz \
  && mkdir -p "${NODE_HOME}" \
- && tar -vxf node-${NODE_VER}-${NODE_DISTRO}.tar.xz -C /usr/local/lib/nodejs \
- && rm -f node-${NODE_VER}-${NODE_DISTRO}.tar.xz
+ && tar -vxf node-${NODE_VER}-${NODE_DISTRO}.tar.xz -C /usr/local/lib/nodejs
+ #&& rm -f node-${NODE_VER}-${NODE_DISTRO}.tar.xz
 
 ENV PATH=${NODE_HOME}/node-${NODE_VER}-${NODE_DISTRO}/bin:${PATH}
 

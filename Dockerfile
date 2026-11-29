@@ -1,77 +1,90 @@
-ARG ALPINE_VER="3.19"
-ARG GLIBC_VER="2.39"
+ARG  ALPINE_VER=3.24.4
+ARG   GLIBC_VER=2.39
+ARG     GCC_VER=14.1.0
+ARG   BUILD_DIR=/tmp/build/glibc-"${GLIBC_VER}"
+ARG INSTALL_DIR=/tmp/install-glibc-"${GLIBC_VER}"
+ARG    LOGS_DIR=/tmp/logs
+ARG   GLIBC_TAR="${INSTALL_DIR}"-linux-x86_64.tar.gz
+# Baked our cake, now we get to eat it.
+FROM kohirens/gnu-gcc:${GCC_VER}-alpine${ALPINE_VER} AS gcc
 
-#FROM alpine:${ALPINE_VER} AS alpine-env
-#
-#ARG USER_NAME
-#ARG USER_UID
-#ARG USER_GID
-#ARG USER_GROUP
-#
-#WORKDIR /tmp
+# Baked our GNU gcc cake into the build environment, and now we get to eat it
+# too.
+FROM kohirens/gnu-build-env:alpine${ALPINE_VER} AS base
 
-## gettext contains msgfmt, texinfo contains makeinfo
-## make check fails with error about ctype.h which is part of musl-dev
-#RUN apk --no-progress --purge --no-cache upgrade \
-# && apk --no-progress --purge --no-cache add --upgrade \
-#    bash \
-#    binutils \
-#    bison \
-#    gawk \
-#    gcc \
-#    gettext \
-#    git \
-#    grep \
-#    linux-headers \
-#    make \
-#    perl \
-#    python3 \
-#    texinfo \
-# && apk --no-progress --purge --no-cache upgrade \
-# && rm -vrf /var/cache/apk/* \
-# && rm -rf /tmp/* \
-# && git --version
-#
-## TODO: Try building gcc and makig libstdc++ to fix the nodejs version info warning.
-#
-## Build GlibC libssp dependency
-## libssp-nonshared requires libc-dev
-#FROM alpine-env AS libssp
-#
-#RUN apk --no-progress --purge --no-cache upgrade \
-# && apk --no-progress --purge --no-cache add --upgrade \
-#    libc-dev \
-# && apk --no-progress --purge --no-cache upgrade \
-# && rm -vrf /var/cache/apk/* \
-# && rm -rf /tmp/* \
-# && cd /tmp \
-# && git clone https://github.com/intc/libssp-nonshared \
-# && cd libssp-nonshared \
-# && ./configure \
-# && make \
-# && make install
-#
-#FROM alpine-env AS build
-#
-#ARG GLIBC_VER
-#
-#COPY --from=libssp /usr/local/lib/libssp_nonshared.a /usr/local/lib
-#
-## Its way faster to use the tar over the git repo.
-#RUN wget https://ftp.gnu.org/gnu/glibc/glibc-"${GLIBC_VER}".tar.gz \
-# && tar -xf glibc-"${GLIBC_VER}".tar.gz \
-# && mv glibc-"${GLIBC_VER}" glibc
-#
-#RUN mkdir -p /tmp/build/glibc \
-# && cd /tmp/build/glibc \
-# && /tmp/glibc/configure --prefix=/usr/glibc-"${GLIBC_VER}" --enable-stack-protector=strong --disable-werror \
-# && make -r PARALLELMFLAGS="-j 2" > /tmp/make-glibc-"${GLIBC_VER}".log
-#
-#RUN cd /tmp/build/glibc \
-# && make install > /tmp/make-install-glibc-"${GLIBC_VER}".log
-#
-## Stop here to manually build when you need to troubleshoot.
-#COPY --chmod=0774 start.sh /usr/local/bin
-#ENTRYPOINT ["start.sh"]
+ARG ALPINE_VER
+ARG GLIBC_VER
+ARG GCC_VER
+ARG BUILD_DIR
+ARG INSTALL_DIR
+ARG LOGS_DIR
 
-FROM kohirens/alpine-glibc-build:${ALPINE_VER}-${GLIBC_VER} AS release
+ENV BUILD_DIR=${BUILD_DIR}
+ENV GLIBC_VER=${GLIBC_VER}
+ENV INSTALL_DIR=${INSTALL_DIR}
+ENV LOGS_DIR=${LOGS_DIR}
+
+COPY --from=gcc /tmp/install-gcc-"${GCC_VER}"-linux-x86_64.tar.gz /tmp
+COPY --from=gcc /usr/local/lib/libintl.so.8  /usr/local/lib
+
+WORKDIR /tmp/src
+
+RUN apk del .build.deps.gpp \
+ && tar x -zvf /tmp/install-gcc-${GCC_VER}-linux-x86_64.tar.gz \
+    -C / --strip-components 2 \
+ && gcc --version \
+ && g++ --version \
+ && ld --version \
+ && make --version \
+ && mkdir -p "${INSTALL_DIR}" -p "${LOGS_DIR}"
+
+FROM base AS download
+
+# Its way faster to downlaod the tar over cloning the Git repo.
+RUN wget https://ftp.gnu.org/gnu/glibc/glibc-"${GLIBC_VER}".tar.xz \
+ && wget https://ftp.gnu.org/gnu/glibc/glibc-"${GLIBC_VER}".tar.xz.sig \
+ && tar -xf glibc-"${GLIBC_VER}".tar.xz
+
+COPY --chmod=+x ./start.sh /usr/local/bin
+
+ENTRYPOINT [ "sh" ]
+
+FROM download AS configure
+
+WORKDIR ${BUILD_DIR}
+
+RUN /tmp/src/glibc-"${GLIBC_VER}"/configure --prefix=/usr \
+    --enable-stack-protector=strong \
+    --disable-werror \
+ && cp ./config.log "${LOGS_DIR}"
+
+FROM configure AS build
+
+RUN make -j"$(nproc)" > "${LOGS_DIR}"/make-glibc-"${GLIBC_VER}".log
+
+FROM build AS package
+
+ARG GLIBC_TAR
+
+RUN make install DESTDIR="${INSTALL_DIR}" > ${LOGS_DIR}/make-install-glibc-"${GLIBC_VER}".log \
+ && tar -cz -f "${GLIBC_TAR}" "${INSTALL_DIR}"
+
+FROM alpine:${ALPINE_VER} AS install
+
+ARG ALPINE_VER
+ARG GLIBC_VER
+ARG GLIBC_TAR
+
+COPY --from=package "${GLIBC_TAR}" /tmp
+
+RUN tar x -zvf "${GLIBC_TAR}" -C / --strip-components 2
+
+RUN test -f /usr/lib64/libc.so \
+ && test -f /lib64/ld-linux-x86-64.so.2
+
+COPY --from=package /usr/local/lib64/libstd* /usr/local/lib64/
+COPY --from=gcc /usr/local/lib64/libgcc_s.* /usr/local/lib64/
+
+RUN ln -s /usr/local/lib64/libstdc++.so.6.0.33 /usr/lib64/libstdc++.so.6
+RUN ln -s /usr/local/lib64/libgcc_s.so.1 /usr/lib64/libgcc_s.so.1
+RUN ln -s /lib/libc.musl-x86_64.so.1 /usr/lib64/libc.musl-x86_64.so.1

@@ -1,15 +1,18 @@
 services:
-    container:
-        image: "kohirens/alpine-glibc:dev-${ALPINE_VER}-${GLIBC_VER}"
+    alpine:
+        image: "kohirens/gnu-glibc:${GLIBC_VER}-alpine${ALPINE_VER}"
         build:
-            args:
-                ALPINE_VER: "${ALPINE_VER}"
-                GLIBC_VER: "${GLIBC_VER}"
             dockerfile: "Dockerfile"
             context: "."
-            target: "release"
+#            target: "download"
         tty: true
+        volumes:
+            - "./logs/:/tmp/logs/"
+            - source:/tmp/src
         deploy:
             resources:
                 limits:
-                    cpus: "2"
+                    cpus: 1
+
+volumes:
+    source: {}

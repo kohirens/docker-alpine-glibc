@@ -1,0 +1,7 @@
+services:
+    container:
+        image: "alpine-gnu-glibc-nodejs-test:dev"
+        build:
+            dockerfile: "Dockerfile"
+            context: "."
+        tty: true
