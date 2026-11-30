@@ -72,14 +72,14 @@ jobs:
             command: |
               #ALPINE_VER=$(go-get-latest --no-patch alpine2)
               #GLIBC_VER=$(go-get-latest --no-patch glibc)
-              #GLIBC_VER_FULL=$(go-get-latest glibc)
+              GLIBC_VER_FULL=$(go-get-latest glibc)
               source ./env.sh
               echo "export ALPINE_VER='${ALPINE_VER}'" > << pipeline.parameters.variables_file >>
               echo "export GLIBC_VER='${GLIBC_VER}'" >> << pipeline.parameters.variables_file >>
               echo "${GLIBC_VER}-alpine${ALPINE_VER}" >> << pipeline.parameters.semver_tag_file >>
               echo "export GLIBC_VER_FULL='${GLIBC_VER_FULL}'" >> << pipeline.parameters.variables_file >>
+              echo "${GLIBC_VER}" > <<pipeline.parameters.semver_file>>
               cat <<pipeline.parameters.variables_file>>
-              go-get-latest glibc > <<pipeline.parameters.semver_file>>
         - persist_to_workspace:
             root: .
             paths: [ ./* ]
@@ -236,7 +236,7 @@ workflows:
             - << pipeline.parameters.ctx_docker_hub >>
       - avr/workflow-selector:
           context: << pipeline.parameters.ctx_auto_release >>
-          tag_file: <<pipeline.parameters.semver_tag_file>>
+          tag_file: <<pipeline.parameters.semver_file>>
           requires: [ fetch-code ]
           do_attach_workspace: true
           do_checkout: false
@@ -252,7 +252,7 @@ workflows:
             - << pipeline.parameters.ctx_docker_hub >>
       - avr/publish-changelog:
           context: << pipeline.parameters.ctx_auto_release >>
-          tag_file: <<pipeline.parameters.semver_tag_file>>
+          tag_file: <<pipeline.parameters.semver_file>>
           requires: [ fetch-code ]
           do_attach_workspace: true
           do_checkout: false
@@ -268,7 +268,7 @@ workflows:
             - << pipeline.parameters.ctx_docker_hub >>
       - avr/tag-and-release:
           context: << pipeline.parameters.ctx_auto_release >>
-          tag_file: <<pipeline.parameters.semver_tag_file>>
+          tag_file: <<pipeline.parameters.semver_file>>
           requires: [ fetch-code ]
           do_attach_workspace: true
           do_checkout: false
