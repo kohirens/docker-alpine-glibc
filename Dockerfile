@@ -71,6 +71,8 @@ RUN make install DESTDIR="${INSTALL_DIR}" > ${LOGS_DIR}/make-install-glibc-"${GL
 
 FROM alpine:${ALPINE_VER} AS install
 
+WORKDIR /tmp
+
 ARG ALPINE_VER
 ARG GLIBC_VER
 ARG GLIBC_TAR
@@ -89,3 +91,6 @@ RUN tar x -zvf "${GLIBC_TAR}" -C / --strip-components 2 \
  && ln -s /usr/local/lib64/libstdc++.so.6.0.33 /usr/lib64/libstdc++.so.6 \
  && ln -s /usr/local/lib64/libgcc_s.so.1 /usr/lib64/libgcc_s.so.1 \
  && ln -s /lib/libc.musl-x86_64.so.1 /usr/lib64/libc.musl-x86_64.so.1
+
+COPY --chmod=+x ./start.sh /usr/local/bin
+ENTRYPOINT [ "start.sh" ]

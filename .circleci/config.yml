@@ -102,24 +102,19 @@ jobs:
               echo "Building ${LOCAL_IMG}"
               docker build --rm -t "${LOCAL_IMG}" \
                   --build-arg ALPINE_VER --build-arg GLIBC_VER \
-                  --target "package" .
-              echo ""
-              echo "Extract build artifacts from container"
-              docker run -d --rm --name glibc-archive "${LOCAL_IMG}"
-              mkdir -p /tmp/artifacts
-              #docker cp glibc-archive:"${LOGS_DIR}"/*.log /tmp/artifacts
-              if [ -n "<<parameters.artifacts>>" ]; then
-                  docker cp glibc-archive:"${GLIBC_TAR}" /tmp/artifacts
-              fi
-              docker stop glibc-archive
-              echo ""
-              echo "Build release ${LOCAL_IMG}"
-              docker build --rm -t "${LOCAL_IMG}" \
-                  --build-arg ALPINE_VER --build-arg GLIBC_VER \
                   --target "install" .
+              echo "Extract build artifacts from container"
+              docker run -d --rm --name glibc "${LOCAL_IMG}"
+              mkdir -p /tmp/artifacts
+              docker cp glibc:"${LOGS_DIR}"/ /tmp/artifacts/
+              if [ -n "<<parameters.artifacts>>" ]; then
+                  docker cp glibc:"${GLIBC_TAR}" /tmp/artifacts
+              fi
+              docker stop glibc
               docker images
         - run:
-            name: "Build Alpine glibc against NodeJS"
+            name: nodejs-on-gnu-glibc-alpine
+            description: "Test NodeJS with GNU C Library built on Alpine"
             command: |
               source <<pipeline.parameters.variables_file>>
               source ./env.sh
@@ -132,7 +127,8 @@ jobs:
                 tests/nodejs
               docker rmi "${TEST_IMG}"
         - run:
-            name: "Test AWS CLI Alpine GLibC"
+            name: aws-cli-on-gnu-glibc-alpine
+            description: "Test AWS CLI with GNU C Library built on Alpine"
             command: |
               source <<pipeline.parameters.variables_file>>
               source ./env.sh
@@ -222,6 +218,7 @@ workflows:
             - << pipeline.parameters.ctx_auto_release >>
             - << pipeline.parameters.ctx_docker_hub >>
           requires: [ fetch-code ]
+          artifacts: "1"
       - clean-up:
           context: << pipeline.parameters.ctx_auto_release >>
           requires: [ build-n-test ]
