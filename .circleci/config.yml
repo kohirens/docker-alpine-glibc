@@ -78,7 +78,7 @@ jobs:
               echo "export GLIBC_VER='${GLIBC_VER}'" >> << pipeline.parameters.variables_file >>
               echo "${GLIBC_VER}-alpine${ALPINE_VER}" >> << pipeline.parameters.semver_tag_file >>
               echo "export GLIBC_VER_FULL='${GLIBC_VER_FULL}'" >> << pipeline.parameters.variables_file >>
-              echo "${GLIBC_VER}" > <<pipeline.parameters.semver_file>>
+              echo "${GLIBC_VER}.9000" > <<pipeline.parameters.semver_file>>
               cat <<pipeline.parameters.variables_file>>
         - persist_to_workspace:
             root: .
@@ -159,10 +159,12 @@ jobs:
               source <<pipeline.parameters.variables_file>>
               source ./env.sh
               docker images
-              echo "removing ${DH_IMG}"
               docker rmi "${DH_IMG}" || echo "removing ${DH_IMG} failed"
-              docker rmi "${LOCAL_IMG}"
-              docker rmi $(docker images -f dangling=true -aq)
+              docker rmi "${LOCAL_IMG}" || echo "removing ${LOCAL_IMG} failed"
+              rmv_images="$(docker images -f dangling=true -aq)"
+              if [ -n "${rmv_images}" ]; then
+                  docker rmi $(docker images -f dangling=true -aq)
+              fi
 
     docker-push:
       executor: base
