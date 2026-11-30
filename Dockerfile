@@ -74,17 +74,18 @@ FROM alpine:${ALPINE_VER} AS install
 ARG ALPINE_VER
 ARG GLIBC_VER
 ARG GLIBC_TAR
+ARG LOGS_DIR
 
-COPY --from=package "${GLIBC_TAR}" /tmp
+COPY --from=configure "${LOGS_DIR}"/*.log         "${LOGS_DIR}"/
+COPY --from=build     "${LOGS_DIR}"/*.log         "${LOGS_DIR}"/
+COPY --from=package   "${LOGS_DIR}"/*.log         "${LOGS_DIR}"/
+COPY --from=package   "${GLIBC_TAR}"              /tmp
+COPY --from=package   /usr/local/lib64/libstd*    /usr/local/lib64/
+COPY --from=gcc       /usr/local/lib64/libgcc_s.* /usr/local/lib64/
 
-RUN tar x -zvf "${GLIBC_TAR}" -C / --strip-components 2
-
-RUN test -f /usr/lib64/libc.so \
- && test -f /lib64/ld-linux-x86-64.so.2
-
-COPY --from=package /usr/local/lib64/libstd* /usr/local/lib64/
-COPY --from=gcc /usr/local/lib64/libgcc_s.* /usr/local/lib64/
-
-RUN ln -s /usr/local/lib64/libstdc++.so.6.0.33 /usr/lib64/libstdc++.so.6
-RUN ln -s /usr/local/lib64/libgcc_s.so.1 /usr/lib64/libgcc_s.so.1
-RUN ln -s /lib/libc.musl-x86_64.so.1 /usr/lib64/libc.musl-x86_64.so.1
+RUN tar x -zvf "${GLIBC_TAR}" -C / --strip-components 2 \
+ && test -f /usr/lib64/libc.so \
+ && test -f /lib64/ld-linux-x86-64.so.2 \
+ && ln -s /usr/local/lib64/libstdc++.so.6.0.33 /usr/lib64/libstdc++.so.6 \
+ && ln -s /usr/local/lib64/libgcc_s.so.1 /usr/lib64/libgcc_s.so.1 \
+ && ln -s /lib/libc.musl-x86_64.so.1 /usr/lib64/libc.musl-x86_64.so.1

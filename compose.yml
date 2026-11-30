@@ -4,10 +4,8 @@ services:
         build:
             dockerfile: "Dockerfile"
             context: "."
-#            target: "download"
         tty: true
         volumes:
-            - "./logs/:/tmp/logs/"
             - source:/tmp/src
         deploy:
             resources:
