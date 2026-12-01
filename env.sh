@@ -9,5 +9,6 @@ BUILD_DIR=/tmp/build/glibc-"${GLIBC_VER}"
 INSTALL_DIR=/tmp/install-glibc-"${GLIBC_VER}"
 LOGS_DIR=/tmp/logs
 GLIBC_TAR="${INSTALL_DIR}"-linux-x86_64.tar.gz
+GLIBC_TAR_FILE=install-glibc-"${GLIBC_VER}"-linux-x86_64.tar.gz
 LOCAL_IMG=gnu-glibc:dev
 DH_IMG=kohirens/gnu-glibc:${GLIBC_VER}-alpine${ALPINE_VER}
