@@ -257,7 +257,7 @@ workflows:
       - avr/tag-and-release:
           context: << pipeline.parameters.ctx_auto_release >>
           tag_file: <<pipeline.parameters.semver_file>>
-          requires: [ fetch-code ]
+          requires: [ build-n-test ]
           do_attach_workspace: true
           do_checkout: false
 
