@@ -61,6 +61,13 @@ executors:
           username: ${DH_USER}
           password: ${DH_PASS}
     resource_class: small
+  circleci-go:
+    docker: # see https://github.com/kohirens/go-get-latest
+      - image: kohirens/circleci-go:1.26.11
+        auth:
+          username: ${DH_USER}
+          password: ${DH_PASS}
+    resource_class: small
 
 jobs:
     fetch-code:
@@ -70,10 +77,11 @@ jobs:
         - run:
             name: "Get Alpine & GNU C Library latest versions"
             command: |
+              source ./env.sh
               #ALPINE_VER=$(go-get-latest --no-patch alpine2)
               #GLIBC_VER=$(go-get-latest --no-patch glibc)
-              GLIBC_VER_FULL=$(go-get-latest glibc)
-              source ./env.sh
+              #GLIBC_VER_FULL=$(go-get-latest glibc)
+              GLIBC_VER_FULL="${GLIBC_VER}.9000"
               echo "export ALPINE_VER='${ALPINE_VER}'" > << pipeline.parameters.variables_file >>
               echo "export GLIBC_VER='${GLIBC_VER}'" >> << pipeline.parameters.variables_file >>
               echo "${GLIBC_VER}-alpine${ALPINE_VER}" >> << pipeline.parameters.semver_tag_file >>
@@ -86,10 +94,10 @@ jobs:
 
     build-n-test:
       parameters:
-        artifacts:
-          default: ""
-          type: string
-      executor: base
+        run_uploads:
+          default: false
+          type: boolean
+      executor: circleci-go
       steps:
         - attach_workspace: { at: "." }
         - *remote_worker
@@ -103,14 +111,6 @@ jobs:
               docker build --rm -t "${LOCAL_IMG}" \
                   --build-arg ALPINE_VER --build-arg GLIBC_VER \
                   --target "install" .
-              echo "Extract build artifacts from container"
-              docker run -d --rm --name glibc "${LOCAL_IMG}"
-              mkdir -p /tmp/artifacts
-              docker cp glibc:"${LOGS_DIR}"/ /tmp/artifacts/
-              if [ -n "<<parameters.artifacts>>" ]; then
-                  docker cp glibc:"${GLIBC_TAR}" /tmp/artifacts
-              fi
-              docker stop glibc
               docker images
         - run:
             name: nodejs-on-gnu-glibc-alpine
@@ -138,19 +138,46 @@ jobs:
                 --build-arg ALPINE_VER --build-arg GLIBC_VER \
                 tests/aws-cli
               docker rmi "${TEST_IMG}"
-        - store_artifacts:
-            path: /tmp/artifacts
-        - persist_to_workspace:
-            root: .
-            paths: [ ./* ]
-
-    clean-up:
-      executor: base
-      steps:
-        - attach_workspace: { at: "." }
-        - *remote_worker
+        - when:
+            condition:
+              and:
+              - equal: [ true, << parameters.run_uploads >> ]
+            steps:
+            - run:
+                name: push-docker-image
+                description: Push Docker image
+                command: |
+                  source <<pipeline.parameters.variables_file>>
+                  source ./env.sh
+                  source .circleci/gh-tools.sh
+                  if [ "$(has_release)" = "yes" ]; then
+                      echo "there is already a release for ${GLIBC_VER_FULL}, so there is nothing to do"
+                  else
+                      echo "${DH_PASS}" | docker login -u "${DH_USER}" --password-stdin
+                      echo ""
+                      docker tag ${LOCAL_IMG} ${DH_IMG}
+                      echo "Pushing ${DH_IMG}"
+                      docker push "${DH_IMG}"
+                  fi
+            - run:
+                name: publish-artifacts
+                description: Publish artifacts
+                command: |
+                  source <<pipeline.parameters.variables_file>>
+                  source ./env.sh
+                  echo "Extract build artifacts from container"
+                  docker run -d --rm --name glibc "${LOCAL_IMG}"
+                  mkdir -p /tmp/artifacts
+                  docker cp glibc:"${LOGS_DIR}"/ /tmp/artifacts/
+                  docker cp glibc:"${GLIBC_TAR}" /tmp/artifacts
+                  docker stop glibc
+                  echo "uploading artifacts to release ${GLIBC_VER_FULL}"
+                  gh release upload "${GLIBC_VER_FULL}" /tmp/artifacts/"${GLIBC_TAR_FILE}"
+            - store_artifacts:
+                path: /tmp/artifacts
         - run:
-            name: "Cleanup images"
+            name: cleanup
+            description: "Cleanup images"
             command: |
               source <<pipeline.parameters.variables_file>>
               source ./env.sh
@@ -161,49 +188,9 @@ jobs:
               if [ -n "${rmv_images}" ]; then
                   docker rmi $(docker images -f dangling=true -aq)
               fi
-
-    docker-push:
-      executor: base
-      steps:
-        - attach_workspace: { at: "." }
-        - *remote_worker
-        - run:
-            name: Push Docker image
-            command: |
-              source <<pipeline.parameters.variables_file>>
-              source ./env.sh
-              source .circleci/gh-tools.sh
-              download_gh
-              if [ "$(has_release)" = "yes" ]; then
-                  echo "there is already a release for ${GLIBC_VER_FULL}, so there is nothing to do"
-              else
-                  echo "${DH_PASS}" | docker login -u "${DH_USER}" --password-stdin
-                  echo ""
-                  docker tag ${LOCAL_IMG} ${DH_IMG}
-                  echo "Pushing ${DH_IMG}"
-                  docker push "${DH_IMG}"
-              fi
-
-    publish-arts:
-      executor: base
-      steps:
-        - add_ssh_keys:
-            fingerprints:
-              - << pipeline.parameters.ssh_finger >>
-        - attach_workspace: { at: "." }
-        - run:
-            name: Publish artifacts
-            command: |
-              source <<pipeline.parameters.variables_file>>
-              source ./env.sh
-              source .circleci/gh-tools.sh
-              download_gh
-              if [ "$(has_release)" = "yes" ]; then
-                  echo "there is already a release for ${GLIBC_VER_FULL}, so there is nothing to do"
-              else
-                  echo "uploading artifacts to release ${GLIBC_VER_FULL}"
-                  gh_2.48.0_linux_amd64/bin/gh release upload "${GLIBC_VER_FULL}" glibc-"${GLIBC_VER}"-linux-x86_64.tar.gz
-              fi
+        - persist_to_workspace:
+            root: .
+            paths: [ ./* ]
 
 workflows:
   quality-control: # Run on all branches and PRs except main|auto-*
@@ -218,10 +205,6 @@ workflows:
             - << pipeline.parameters.ctx_auto_release >>
             - << pipeline.parameters.ctx_docker_hub >>
           requires: [ fetch-code ]
-          artifacts: "1"
-      - clean-up:
-          context: << pipeline.parameters.ctx_auto_release >>
-          requires: [ build-n-test ]
 
   workflow-selector:
     when:
@@ -265,46 +248,18 @@ workflows:
           context:
             - << pipeline.parameters.ctx_auto_release >>
             - << pipeline.parameters.ctx_docker_hub >>
+      - build-n-test:
+          context:
+            - << pipeline.parameters.ctx_auto_release >>
+            - << pipeline.parameters.ctx_docker_hub >>
+          run_uploads: true
+          requires: [ fetch-code ]
       - avr/tag-and-release:
           context: << pipeline.parameters.ctx_auto_release >>
           tag_file: <<pipeline.parameters.semver_file>>
           requires: [ fetch-code ]
           do_attach_workspace: true
           do_checkout: false
-
-  on-tag-release:
-    jobs:
-      - fetch-code:
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-      - build-n-test:
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-          artifacts: "1"
-          requires: [ fetch-code ]
-      - docker-push:
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-          requires: [ build-n-test ]
-      - publish-arts:
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-          requires: [ build-n-test ]
-      - clean-up:
-          context: << pipeline.parameters.ctx_auto_release >>
-          requires: [ docker-push, publish-arts ]
 
   scheduled-weekly-check:
     when:
@@ -321,22 +276,4 @@ workflows:
             - << pipeline.parameters.ctx_auto_release >>
             - << pipeline.parameters.ctx_docker_hub >>
           requires: [ fetch-code ]
-          artifacts: "1"
-      - docker-push:
-          name: push-image
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-          requires: [ build-n-test ]
-      - publish-arts:
-          context:
-            - << pipeline.parameters.ctx_auto_release >>
-            - << pipeline.parameters.ctx_docker_hub >>
-          filters:
-            <<: *filter-semantic-tag
-          requires: [ build-n-test ]
-      - clean-up:
-          context: << pipeline.parameters.ctx_auto_release >>
-          requires: [ push-image, publish-arts ]
+          run_uploads: true
