@@ -11,19 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CI Pipeline
 - Optimize Image Build
-
-### Fixed
-
-- Environment Variables
-
-## [2.39.9000] - 2026-11-30
-
-### Changed
-
 - Rename to docker-build-gnu-glic
 
 ### Fixed
 
+- Push Image and Publish Artifacts
+- Environment Variables
 - Tagged Release
 - Tagging Release
 
